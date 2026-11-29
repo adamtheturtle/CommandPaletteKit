@@ -52,7 +52,7 @@ public struct CommandPaletteView<RowContent: View>: View {
     @State var query = ""
     @State var candidates: [PaletteResult] = []
     @State var selectedIndex = 0
-    @State var isLoading = false
+    var isLoading: Bool { candidateLoadGeneration.isLoading }
     /// Set while a row is being activated so lifecycle-only dismissals never run actions.
     @State var isActivatingSelection = false
     @State var candidateLoadGeneration = CandidateLoadGeneration()
@@ -202,19 +202,17 @@ public struct CommandPaletteView<RowContent: View>: View {
                 let loadedCandidates = provider()
                 candidates = loadedCandidates
                 refreshResultSnapshot(candidates: loadedCandidates)
-                isLoading = false
             } else if case .binding(let binding) = source {
                 invalidateCandidateLoads()
                 let loadedCandidates = binding.wrappedValue
                 candidates = loadedCandidates
                 refreshResultSnapshot(candidates: loadedCandidates)
-                isLoading = false
             } else if case .async = source {
                 // Mark loading immediately so retained results show the partial indicator
                 // (or the empty list shows the full spinner) before `.task` resumes.
-                isLoading = true
+                candidateLoadGeneration.awaitProvider()
             } else if case .asyncQuery = source {
-                isLoading = true
+                candidateLoadGeneration.awaitProvider()
             }
             queryFocused = true
             #if os(macOS)
@@ -237,13 +235,12 @@ public struct CommandPaletteView<RowContent: View>: View {
                 if delay > 0 {
                     // Rate-limited re-entry: keep showing any retained results without a
                     // stuck loading spinner, then retry once the window elapses.
-                    isLoading = false
+                    invalidateCandidateLoads()
                     try? await Task.sleep(for: .seconds(delay))
                     continue
                 }
 
                 let generation = beginCandidateLoad()
-                isLoading = true
                 let loadedCandidates = await provider()
                 guard candidateLoadGeneration.accepts(
                     generation,
@@ -252,7 +249,7 @@ public struct CommandPaletteView<RowContent: View>: View {
 
                 candidates = loadedCandidates
                 refreshResultSnapshot(candidates: loadedCandidates)
-                isLoading = false
+                candidateLoadGeneration.finish(generation)
                 return
             }
         }
@@ -269,7 +266,6 @@ public struct CommandPaletteView<RowContent: View>: View {
         }
         .onDisappear {
             invalidateCandidateLoads()
-            isLoading = false
             isActivatingSelection = false
             #if os(macOS)
                 removeArrowKeyMonitor()
